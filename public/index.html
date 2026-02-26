@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Item Provisioning - Aging Inventory Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+    <!-- Header -->
+    <header class="app-header">
+        <div class="header-left">
+            <h1 class="header-title">Item Provisioning</h1>
+            <span class="header-entity">D365 F&amp;O</span>
+        </div>
+        <nav class="tab-nav">
+            <button class="tab active" data-tab="dashboard">Dashboard</button>
+            <button class="tab" data-tab="table">Detail Table</button>
+            <button class="tab tab-guide" data-tab="guide">Guide</button>
+        </nav>
+    </header>
+
+    <!-- Controls Bar -->
+    <div class="controls-bar">
+        <div class="controls-left">
+            <div class="control-group">
+                <label class="control-label" for="filterItemGroup">Item Group</label>
+                <select id="filterItemGroup" class="select-input">
+                    <option value="">All</option>
+                </select>
+            </div>
+            <div class="control-group">
+                <label class="control-label" for="filterBracket">Bracket</label>
+                <select id="filterBracket" class="select-input">
+                    <option value="">All</option>
+                    <option value="10">3-4 Years (10%)</option>
+                    <option value="40">4-5 Years (40%)</option>
+                    <option value="100">5+ Years (100%)</option>
+                </select>
+            </div>
+            <div class="control-group">
+                <label class="control-label" for="filterSearch">Search</label>
+                <input type="text" id="filterSearch" class="text-input" placeholder="Item ID or description...">
+            </div>
+
+            <div class="controls-separator"></div>
+
+            <button id="btnLoadData" class="btn btn-load">
+                <span class="btn-icon">&#x21BB;</span>
+                Refresh
+            </button>
+            <button id="btnExport" class="btn btn-export" disabled>
+                <span class="btn-icon">&#x2913;</span>
+                Export
+            </button>
+        </div>
+        <div class="controls-right">
+            <span id="rowCount" class="row-count">0 items</span>
+            <span id="dataSource" class="data-source"></span>
+        </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <div id="kpiContainer" class="kpi-container">
+        <div class="kpi-card kpi-total-items">
+            <div class="kpi-label">Items with Aging Stock</div>
+            <div class="kpi-value" id="kpiTotalParts">-</div>
+            <div class="kpi-sub" id="kpiAgingQty">aging qty</div>
+        </div>
+        <div class="kpi-card kpi-stock-value">
+            <div class="kpi-label">Aging Stock Value</div>
+            <div class="kpi-value" id="kpiStockValue">-</div>
+            <div class="kpi-sub">aging qty &times; unit cost</div>
+        </div>
+        <div class="kpi-card kpi-provision">
+            <div class="kpi-label">Total Provision</div>
+            <div class="kpi-value" id="kpiProvision">-</div>
+            <div class="kpi-sub" id="kpiProvisionPct">of aging value</div>
+        </div>
+        <div class="kpi-card kpi-effective">
+            <div class="kpi-label">Effective Value</div>
+            <div class="kpi-value" id="kpiEffective">-</div>
+            <div class="kpi-sub">total value &minus; provision</div>
+        </div>
+        <div class="kpi-card kpi-avg-age">
+            <div class="kpi-label">Qty by Bracket</div>
+            <div class="kpi-value kpi-value-small" id="kpiAvgAge">-</div>
+            <div class="kpi-sub">3-4yr / 4-5yr / 5yr+</div>
+        </div>
+    </div>
+
+    <!-- Dashboard View -->
+    <div id="dashboardView" class="dashboard-view">
+        <div class="charts-row">
+            <div class="chart-card">
+                <h3 class="chart-title">Provision by Bracket</h3>
+                <canvas id="chartBracket"></canvas>
+            </div>
+            <div class="chart-card">
+                <h3 class="chart-title">Quantity Breakdown (FIFO)</h3>
+                <canvas id="chartQtyBreakdown"></canvas>
+            </div>
+        </div>
+        <div class="charts-row">
+            <div class="chart-card chart-card-wide">
+                <h3 class="chart-title">Top 15 Items by Provision Amount</h3>
+                <canvas id="chartTopParts"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Data Table View -->
+    <div id="tableView" class="table-view hidden">
+        <div class="table-container">
+            <table id="dataGrid">
+                <thead>
+                    <tr id="headerRow"></tr>
+                </thead>
+                <tbody id="dataBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Guide View -->
+    <div id="guideView" class="guide-view hidden">
+        <div class="guide-content">
+            <div class="guide-section">
+                <h2 class="guide-section-title">Aging Item Provisioning</h2>
+                <p class="guide-text">
+                    D365 F&amp;O has <strong>no native inventory provisioning report</strong>. This dashboard fills that gap
+                    by querying Microsoft Fabric directly via Synapse Link and computing <strong>FIFO lot-level aging</strong>
+                    with tiered provision rates &mdash; no Power BI, no Excel, no BI team required.
+                    Only the specific quantities that fall into aging brackets are provisioned, not the entire on-hand.
+                </p>
+            </div>
+
+            <div class="guide-section">
+                <h2 class="guide-section-title">FIFO Aging Logic</h2>
+                <p class="guide-text">
+                    Under FIFO (First In, First Out), the <strong>oldest stock is consumed first</strong>.
+                    This means the remaining on-hand consists of the <strong>most recent receipts</strong>.
+                    We walk backwards from the newest receipt, allocating the on-hand quantity to each receipt date.
+                    Only the portion that falls into an aging bracket (&ge; 3 years) gets provisioned.
+                </p>
+                <div class="guide-example">
+                    <strong>Example:</strong> Item has 100 on-hand. Receipt history:
+                    80 received in 2025 (current), 30 received in 2022 (3-4yr bracket), 50 received in 2019 (5+yr bracket).
+                    Under FIFO: 80 allocated to 2025 (no provision), remaining 20 allocated to 2022 (10% provision).
+                    None reaches the 2019 bracket. Result: only 20 units provisioned at 10%.
+                </div>
+            </div>
+
+            <div class="guide-section">
+                <h2 class="guide-section-title">Provision Brackets</h2>
+                <div class="guide-table-wrap">
+                    <table class="guide-table">
+                        <thead>
+                            <tr>
+                                <th>Age</th>
+                                <th>Provision %</th>
+                                <th>Meaning</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr class="bracket-10">
+                                <td><strong>3 - 4 Years</strong></td>
+                                <td>10%</td>
+                                <td>Slow-moving stock. Minor provision.</td>
+                            </tr>
+                            <tr class="bracket-40">
+                                <td><strong>4 - 5 Years</strong></td>
+                                <td>40%</td>
+                                <td>Aging stock. Significant provision.</td>
+                            </tr>
+                            <tr class="bracket-100">
+                                <td><strong>5+ Years</strong></td>
+                                <td>100%</td>
+                                <td>Obsolete. Fully provisioned (zero effective value).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="guide-section">
+                <h2 class="guide-section-title">Column Reference</h2>
+                <div class="guide-table-wrap">
+                    <table class="guide-table">
+                        <thead>
+                            <tr>
+                                <th>Column</th>
+                                <th>Definition</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>Total On Hand</strong></td>
+                                <td>Physical inventory across configured warehouses for this item</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Qty Current</strong></td>
+                                <td>On-hand allocated to receipts less than 3 years old (no provision)</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Qty 3-4yr / 4-5yr / 5yr+</strong></td>
+                                <td>On-hand allocated to receipts in each aging bracket (FIFO)</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Aging Qty</strong></td>
+                                <td>Sum of Qty 3-4yr + 4-5yr + 5yr+ (total quantity to provision)</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Prov 10% / 40% / 100%</strong></td>
+                                <td>Provision amount for each bracket: bracket qty &times; unit cost &times; rate</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Total Provision</strong></td>
+                                <td>Sum of all bracket provisions</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Effective Value</strong></td>
+                                <td>Total stock value (all on-hand &times; cost) minus total provision</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="guide-section">
+                <h2 class="guide-section-title">Data Source</h2>
+                <ul class="guide-list">
+                    <li>Live from Microsoft Fabric via Synapse Link to D365 F&amp;O</li>
+                    <li>On-hand from <code>inventsum</code>, receipts from <code>inventtrans</code> (qty &gt; 0)</li>
+                    <li>Configurable item group filter via <code>ITEM_GROUP_FILTER</code> env variable</li>
+                    <li>Configurable warehouse filter via <code>WAREHOUSE_FILTER</code> env variable</li>
+                    <li>Configurable legal entity via <code>DATA_AREA_ID</code> env variable</li>
+                    <li>Two parallel queries: on-hand + receipt brackets, FIFO allocation computed server-side</li>
+                </ul>
+            </div>
+
+            <div class="guide-footer">
+                Item Provisioning Dashboard &middot; Built with Fabric MCP + Claude Code + Magic Patterns
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loadingOverlay" class="loading-overlay hidden">
+        <div class="loading-content">
+            <div class="spinner"></div>
+            <p class="loading-text">Querying Fabric endpoint...</p>
+        </div>
+    </div>
+
+    <!-- SheetJS for Excel Export -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="js/app.js"></script>
+
+</body>
+</html>
